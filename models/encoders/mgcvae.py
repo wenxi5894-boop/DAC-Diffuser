@@ -1279,7 +1279,7 @@ class MultimodalGenerativeCVAE(object):
 
 
 
-        #######################################new code #########################################
+        #######################################new code ARG#########################################
 
         
         self.add_submodule(
@@ -1740,7 +1740,7 @@ class MultimodalGenerativeCVAE(object):
         # return x_gph,encoded_age,encoded_env_data #[B,256] [B,4]
 
 
-############################## new code ######################################################
+############################## new code ARG ######################################################
         fused_x = self.fusion_model(x_encoding, encoded_gph_data2)
 
         # shared condition
