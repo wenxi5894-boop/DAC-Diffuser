@@ -1,4 +1,4 @@
-from tc_diffuser import TCDDIFFUSER
+from dac_diffuser import TCDDIFFUSER
 import argparse
 import os
 import yaml
