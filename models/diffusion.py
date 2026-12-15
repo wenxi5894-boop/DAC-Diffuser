@@ -234,264 +234,23 @@ class DiffusionTraj(Module):
 #####################   new code #######################
 
 
-# class TaskAwareDynamicSharedSpecific(Module):
-#     def __init__(self, point_dim=4, context_dim=256, age_dim=4,
-#                  env_dims=(32, 32, 16), hidden_dim=256,
-#                  residual_scale=0.03, vector_router=True):
-#         super().__init__()
-#         self.point_dim = point_dim
-#         self.context_dim = context_dim
-#         self.age_dim = age_dim
-#         self.env_dims = tuple(env_dims)
-#         self.env_total_dim = sum(self.env_dims)
-#         self.condition_dim = context_dim + age_dim + self.env_total_dim
-#         self.residual_scale = residual_scale
-#         self.vector_router = vector_router
-
-#         state_dim = 2 * point_dim
-#         time_dim = 3
-#         input_dim = self.condition_dim + state_dim + time_dim
-
-#         self.encoder = nn.Sequential(
-#             nn.Linear(input_dim, hidden_dim),
-#             nn.LayerNorm(hidden_dim),
-#             nn.SiLU(),
-#             nn.Linear(hidden_dim, hidden_dim),
-#             nn.LayerNorm(hidden_dim),
-#             nn.SiLU()
-#         )
-
-#         self.shared_expert = nn.Sequential(
-#             nn.Linear(hidden_dim, hidden_dim),
-#             nn.SiLU(),
-#             nn.Linear(hidden_dim, self.condition_dim),
-#             nn.Tanh()
-#         )
-
-#         self.traj_expert = nn.Sequential(
-#             nn.Linear(hidden_dim, hidden_dim),
-#             nn.SiLU(),
-#             nn.Linear(hidden_dim, self.condition_dim),
-#             nn.Tanh()
-#         )
-
-#         self.pres_expert = nn.Sequential(
-#             nn.Linear(hidden_dim, hidden_dim),
-#             nn.SiLU(),
-#             nn.Linear(hidden_dim, self.condition_dim),
-#             nn.Tanh()
-#         )
-
-#         self.wind_expert = nn.Sequential(
-#             nn.Linear(hidden_dim, hidden_dim),
-#             nn.SiLU(),
-#             nn.Linear(hidden_dim, self.condition_dim),
-#             nn.Tanh()
-#         )
-
-#         router_out_dim = self.condition_dim if vector_router else 1
-
-#         self.router_traj = nn.Sequential(
-#             nn.Linear(hidden_dim, hidden_dim),
-#             nn.SiLU(),
-#             nn.Linear(hidden_dim, router_out_dim),
-#             nn.Sigmoid()
-#         )
-#         self.router_pres = nn.Sequential(
-#             nn.Linear(hidden_dim, hidden_dim),
-#             nn.SiLU(),
-#             nn.Linear(hidden_dim, router_out_dim),
-#             nn.Sigmoid()
-#         )
-#         self.router_wind = nn.Sequential(
-#             nn.Linear(hidden_dim, hidden_dim),
-#             nn.SiLU(),
-#             nn.Linear(hidden_dim, router_out_dim),
-#             nn.Sigmoid()
-#         )
-
-#         self.task_mix_traj = nn.Sequential(
-#             nn.Linear(hidden_dim, hidden_dim),
-#             nn.SiLU(),
-#             nn.Linear(hidden_dim, self.condition_dim),
-#             nn.Tanh()
-#         )
-#         self.task_mix_pres = nn.Sequential(
-#             nn.Linear(hidden_dim, hidden_dim),
-#             nn.SiLU(),
-#             nn.Linear(hidden_dim, self.condition_dim),
-#             nn.Tanh()
-#         )
-#         self.task_mix_wind = nn.Sequential(
-#             nn.Linear(hidden_dim, hidden_dim),
-#             nn.SiLU(),
-#             nn.Linear(hidden_dim, self.condition_dim),
-#             nn.Tanh()
-#         )
-
-#         nn.init.zeros_(self.shared_expert[-2].weight)
-#         nn.init.zeros_(self.shared_expert[-2].bias)
-#         nn.init.zeros_(self.traj_expert[-2].weight)
-#         nn.init.zeros_(self.traj_expert[-2].bias)
-#         nn.init.zeros_(self.pres_expert[-2].weight)
-#         nn.init.zeros_(self.pres_expert[-2].bias)
-#         nn.init.zeros_(self.wind_expert[-2].weight)
-#         nn.init.zeros_(self.wind_expert[-2].bias)
-
-#     def _pack_condition(self, context, encoded_age, encoded_env_data, x):
-#         batch_size = x.size(0)
-
-#         context = context.view(batch_size, -1)
-#         encoded_age = encoded_age.view(batch_size, -1)
-
-#         env_traj = encoded_env_data[0].to(x.device).view(batch_size, -1)
-#         env_pres = encoded_env_data[1].to(x.device).view(batch_size, -1)
-#         env_wind = encoded_env_data[2].to(x.device).view(batch_size, -1)
-
-#         condition = torch.cat(
-#             [context, encoded_age, env_traj, env_pres, env_wind],
-#             dim=-1
-#         )
-#         return condition
-
-#     def _split_condition(self, condition):
-#         start = 0
-
-#         context = condition[:, start:start + self.context_dim]
-#         start += self.context_dim
-
-#         encoded_age = condition[:, start:start + self.age_dim]
-#         start += self.age_dim
-
-#         env_traj = condition[:, start:start + self.env_dims[0]]
-#         start += self.env_dims[0]
-
-#         env_pres = condition[:, start:start + self.env_dims[1]]
-#         start += self.env_dims[1]
-
-#         env_wind = condition[:, start:start + self.env_dims[2]]
-
-#         return context, encoded_age, [env_traj, env_pres, env_wind]
-
-#     def _time_embedding(self, beta, batch_size):
-#         beta = beta.view(batch_size, -1)[:, :1]
-#         return torch.cat([beta, torch.sin(beta), torch.cos(beta)], dim=-1)
-
-#     def _make_hidden(self, x, beta, context, encoded_age, encoded_env_data):
-#         batch_size = x.size(0)
-#         base_condition = self._pack_condition(context, encoded_age, encoded_env_data, x)
-#         time_emb = self._time_embedding(beta, batch_size)
-#         x_mean = x.mean(dim=1)
-#         x_std = x.std(dim=1, unbiased=False)
-#         h_input = torch.cat([base_condition, x_mean, x_std, time_emb], dim=-1)
-#         h_k = self.encoder(h_input)
-#         return base_condition, h_k, time_emb
-
-#     def _route(self, expert_shared, expert_task, router_task, h_k):
-#         alpha = router_task(h_k)
-#         shared_delta = expert_shared(h_k)
-#         task_delta = expert_task(h_k)
-#         return alpha * shared_delta + (1.0 - alpha) * task_delta, alpha, shared_delta, task_delta
-
-#     def forward(self, x, beta, context, encoded_age, encoded_env_data, return_info=False):
-#         batch_size = x.size(0)
-#         base_condition, h_k, time_emb = self._make_hidden(
-#             x, beta, context, encoded_age, encoded_env_data
-#         )
-
-#         shared_delta = self.shared_expert(h_k)
-
-#         traj_delta, alpha_traj, traj_shared_delta, traj_specific_delta = self._route(
-#             self.shared_expert, self.traj_expert, self.router_traj, h_k
-#         )
-#         pres_delta, alpha_pres, pres_shared_delta, pres_specific_delta = self._route(
-#             self.shared_expert, self.pres_expert, self.router_pres, h_k
-#         )
-#         wind_delta, alpha_wind, wind_shared_delta, wind_specific_delta = self._route(
-#             self.shared_expert, self.wind_expert, self.router_wind, h_k
-#         )
-
-#         traj_mix = self.task_mix_traj(h_k)
-#         pres_mix = self.task_mix_pres(h_k)
-#         wind_mix = self.task_mix_wind(h_k)
-
-#         traj_condition = base_condition + self.residual_scale * (traj_delta + traj_mix)
-#         pres_condition = base_condition + self.residual_scale * (pres_delta + pres_mix)
-#         wind_condition = base_condition + self.residual_scale * (wind_delta + wind_mix)
-
-#         traj_context, traj_age, traj_env = self._split_condition(traj_condition)
-#         pres_context, pres_age, pres_env = self._split_condition(pres_condition)
-#         wind_context, wind_age, wind_env = self._split_condition(wind_condition)
-
-#         outputs = {
-#             "traj": (traj_context, traj_age, traj_env),
-#             "pres": (pres_context, pres_age, pres_env),
-#             "wind": (wind_context, wind_age, wind_env),
-#         }
-
-#         if not return_info:
-#             return outputs
-
-#         info = {
-#             "alpha_traj": alpha_traj,
-#             "alpha_pres": alpha_pres,
-#             "alpha_wind": alpha_wind,
-#             "shared_delta": shared_delta,
-#             "traj_shared_delta": traj_shared_delta,
-#             "traj_specific_delta": traj_specific_delta,
-#             "pres_shared_delta": pres_shared_delta,
-#             "pres_specific_delta": pres_specific_delta,
-#             "wind_shared_delta": wind_shared_delta,
-#             "wind_specific_delta": wind_specific_delta,
-#         }
-#         return outputs, info
-
-#########################  路由实验  #####################
 class TaskAwareDynamicSharedSpecific(Module):
-    VALID_ROUTE_MODES = {
-        "learned",
-        "equal",
-        "shared_only",
-        "specific_only",
-    }
-
-    def __init__(
-        self,
-        point_dim=4,
-        context_dim=256,
-        age_dim=4,
-        env_dims=(32, 32, 16),
-        hidden_dim=256,
-        residual_scale=0.03,
-        vector_router=True
-    ):
+    def __init__(self, point_dim=4, context_dim=256, age_dim=4,
+                 env_dims=(32, 32, 16), hidden_dim=256,
+                 residual_scale=0.03, vector_router=True):
         super().__init__()
-
         self.point_dim = point_dim
         self.context_dim = context_dim
         self.age_dim = age_dim
         self.env_dims = tuple(env_dims)
         self.env_total_dim = sum(self.env_dims)
-        self.condition_dim = (
-            context_dim
-            + age_dim
-            + self.env_total_dim
-        )
-
+        self.condition_dim = context_dim + age_dim + self.env_total_dim
         self.residual_scale = residual_scale
         self.vector_router = vector_router
 
-        # 推理阶段路由敏感性分析。
-        # learned模式与原训练、测试行为完全一致。
-        self.route_mode = "learned"
-
         state_dim = 2 * point_dim
         time_dim = 3
-        input_dim = (
-            self.condition_dim
-            + state_dim
-            + time_dim
-        )
+        input_dim = self.condition_dim + state_dim + time_dim
 
         self.encoder = nn.Sequential(
             nn.Linear(input_dim, hidden_dim),
@@ -530,11 +289,7 @@ class TaskAwareDynamicSharedSpecific(Module):
             nn.Tanh()
         )
 
-        router_out_dim = (
-            self.condition_dim
-            if vector_router
-            else 1
-        )
+        router_out_dim = self.condition_dim if vector_router else 1
 
         self.router_traj = nn.Sequential(
             nn.Linear(hidden_dim, hidden_dim),
@@ -542,14 +297,12 @@ class TaskAwareDynamicSharedSpecific(Module):
             nn.Linear(hidden_dim, router_out_dim),
             nn.Sigmoid()
         )
-
         self.router_pres = nn.Sequential(
             nn.Linear(hidden_dim, hidden_dim),
             nn.SiLU(),
             nn.Linear(hidden_dim, router_out_dim),
             nn.Sigmoid()
         )
-
         self.router_wind = nn.Sequential(
             nn.Linear(hidden_dim, hidden_dim),
             nn.SiLU(),
@@ -563,14 +316,12 @@ class TaskAwareDynamicSharedSpecific(Module):
             nn.Linear(hidden_dim, self.condition_dim),
             nn.Tanh()
         )
-
         self.task_mix_pres = nn.Sequential(
             nn.Linear(hidden_dim, hidden_dim),
             nn.SiLU(),
             nn.Linear(hidden_dim, self.condition_dim),
             nn.Tanh()
         )
-
         self.task_mix_wind = nn.Sequential(
             nn.Linear(hidden_dim, hidden_dim),
             nn.SiLU(),
@@ -578,445 +329,694 @@ class TaskAwareDynamicSharedSpecific(Module):
             nn.Tanh()
         )
 
-        # 初始时保持为原始条件，降低新增模块对训练初期的扰动。
         nn.init.zeros_(self.shared_expert[-2].weight)
         nn.init.zeros_(self.shared_expert[-2].bias)
-
         nn.init.zeros_(self.traj_expert[-2].weight)
         nn.init.zeros_(self.traj_expert[-2].bias)
-
         nn.init.zeros_(self.pres_expert[-2].weight)
         nn.init.zeros_(self.pres_expert[-2].bias)
-
         nn.init.zeros_(self.wind_expert[-2].weight)
         nn.init.zeros_(self.wind_expert[-2].bias)
 
-    def set_route_mode(self, route_mode):
-        """
-        设置推理阶段的轨迹路由模式。
-
-        learned:
-            使用模型学习得到的动态路由权重。
-
-        equal:
-            共享专家和轨迹特定专家各占0.5。
-
-        shared_only:
-            只使用共享专家。
-
-        specific_only:
-            只使用轨迹特定专家。
-        """
-        if route_mode not in self.VALID_ROUTE_MODES:
-            raise ValueError(
-                f"Unsupported route mode: {route_mode}. "
-                f"Expected one of "
-                f"{sorted(self.VALID_ROUTE_MODES)}"
-            )
-
-        self.route_mode = route_mode
-
-    def _pack_condition(
-        self,
-        context,
-        encoded_age,
-        encoded_env_data,
-        x
-    ):
+    def _pack_condition(self, context, encoded_age, encoded_env_data, x):
         batch_size = x.size(0)
 
         context = context.view(batch_size, -1)
-        encoded_age = encoded_age.view(
-            batch_size,
-            -1
-        )
+        encoded_age = encoded_age.view(batch_size, -1)
 
-        env_traj = (
-            encoded_env_data[0]
-            .to(x.device)
-            .view(batch_size, -1)
-        )
-
-        env_pres = (
-            encoded_env_data[1]
-            .to(x.device)
-            .view(batch_size, -1)
-        )
-
-        env_wind = (
-            encoded_env_data[2]
-            .to(x.device)
-            .view(batch_size, -1)
-        )
+        env_traj = encoded_env_data[0].to(x.device).view(batch_size, -1)
+        env_pres = encoded_env_data[1].to(x.device).view(batch_size, -1)
+        env_wind = encoded_env_data[2].to(x.device).view(batch_size, -1)
 
         condition = torch.cat(
-            [
-                context,
-                encoded_age,
-                env_traj,
-                env_pres,
-                env_wind
-            ],
+            [context, encoded_age, env_traj, env_pres, env_wind],
             dim=-1
         )
-
         return condition
 
     def _split_condition(self, condition):
         start = 0
 
-        context = condition[
-            :,
-            start:start + self.context_dim
-        ]
+        context = condition[:, start:start + self.context_dim]
         start += self.context_dim
 
-        encoded_age = condition[
-            :,
-            start:start + self.age_dim
-        ]
+        encoded_age = condition[:, start:start + self.age_dim]
         start += self.age_dim
 
-        env_traj = condition[
-            :,
-            start:start + self.env_dims[0]
-        ]
+        env_traj = condition[:, start:start + self.env_dims[0]]
         start += self.env_dims[0]
 
-        env_pres = condition[
-            :,
-            start:start + self.env_dims[1]
-        ]
+        env_pres = condition[:, start:start + self.env_dims[1]]
         start += self.env_dims[1]
 
-        env_wind = condition[
-            :,
-            start:start + self.env_dims[2]
-        ]
+        env_wind = condition[:, start:start + self.env_dims[2]]
 
-        return (
-            context,
-            encoded_age,
-            [env_traj, env_pres, env_wind]
-        )
+        return context, encoded_age, [env_traj, env_pres, env_wind]
 
-    def _time_embedding(
-        self,
-        beta,
-        batch_size
-    ):
-        beta = beta.view(
-            batch_size,
-            -1
-        )[:, :1]
+    def _time_embedding(self, beta, batch_size):
+        beta = beta.view(batch_size, -1)[:, :1]
+        return torch.cat([beta, torch.sin(beta), torch.cos(beta)], dim=-1)
 
-        time_emb = torch.cat(
-            [
-                beta,
-                torch.sin(beta),
-                torch.cos(beta)
-            ],
-            dim=-1
-        )
-
-        return time_emb
-
-    def _make_hidden(
-        self,
-        x,
-        beta,
-        context,
-        encoded_age,
-        encoded_env_data
-    ):
+    def _make_hidden(self, x, beta, context, encoded_age, encoded_env_data):
         batch_size = x.size(0)
-
-        base_condition = self._pack_condition(
-            context,
-            encoded_age,
-            encoded_env_data,
-            x
-        )
-
-        time_emb = self._time_embedding(
-            beta,
-            batch_size
-        )
-
-        # 当前带噪状态的统计描述。
+        base_condition = self._pack_condition(context, encoded_age, encoded_env_data, x)
+        time_emb = self._time_embedding(beta, batch_size)
         x_mean = x.mean(dim=1)
-        x_std = x.std(
-            dim=1,
-            unbiased=False
-        )
-
-        h_input = torch.cat(
-            [
-                base_condition,
-                x_mean,
-                x_std,
-                time_emb
-            ],
-            dim=-1
-        )
-
+        x_std = x.std(dim=1, unbiased=False)
+        h_input = torch.cat([base_condition, x_mean, x_std, time_emb], dim=-1)
         h_k = self.encoder(h_input)
+        return base_condition, h_k, time_emb
 
-        return (
-            base_condition,
-            h_k,
-            time_emb
-        )
-
-    def _apply_route_mode(
-        self,
-        learned_alpha,
-        route_mode
-    ):
-        """
-        将学习得到的路由权重替换为指定的测试模式。
-        """
-        if route_mode == "learned":
-            return learned_alpha
-
-        if route_mode == "equal":
-            return torch.full_like(
-                learned_alpha,
-                0.5
-            )
-
-        if route_mode == "shared_only":
-            return torch.ones_like(
-                learned_alpha
-            )
-
-        if route_mode == "specific_only":
-            return torch.zeros_like(
-                learned_alpha
-            )
-
-        raise ValueError(
-            f"Unsupported route mode: {route_mode}"
-        )
-
-    def _route(
-        self,
-        expert_shared,
-        expert_task,
-        router_task,
-        h_k,
-        route_mode="learned"
-    ):
-        # 模型原本学习得到的路由权重。
-        learned_alpha = router_task(h_k)
-
-        # 根据测试模式得到实际使用的路由权重。
-        alpha = self._apply_route_mode(
-            learned_alpha,
-            route_mode
-        )
-
+    def _route(self, expert_shared, expert_task, router_task, h_k):
+        alpha = router_task(h_k)
         shared_delta = expert_shared(h_k)
         task_delta = expert_task(h_k)
+        return alpha * shared_delta + (1.0 - alpha) * task_delta, alpha, shared_delta, task_delta
 
-        routed_delta = (
-            alpha * shared_delta
-            + (1.0 - alpha) * task_delta
-        )
-
-        return (
-            routed_delta,
-            alpha,
-            learned_alpha,
-            shared_delta,
-            task_delta
-        )
-
-    def forward(
-        self,
-        x,
-        beta,
-        context,
-        encoded_age,
-        encoded_env_data,
-        return_info=False
-    ):
-        (
-            base_condition,
-            h_k,
-            time_emb
-        ) = self._make_hidden(
-            x,
-            beta,
-            context,
-            encoded_age,
-            encoded_env_data
+    def forward(self, x, beta, context, encoded_age, encoded_env_data, return_info=False):
+        batch_size = x.size(0)
+        base_condition, h_k, time_emb = self._make_hidden(
+            x, beta, context, encoded_age, encoded_env_data
         )
 
         shared_delta = self.shared_expert(h_k)
 
-        # 只有轨迹分支使用路由敏感性测试模式。
-        (
-            traj_delta,
-            alpha_traj,
-            learned_alpha_traj,
-            traj_shared_delta,
-            traj_specific_delta
-        ) = self._route(
-            self.shared_expert,
-            self.traj_expert,
-            self.router_traj,
-            h_k,
-            route_mode=self.route_mode
+        traj_delta, alpha_traj, traj_shared_delta, traj_specific_delta = self._route(
+            self.shared_expert, self.traj_expert, self.router_traj, h_k
         )
-
-        # 气压和风速保持训练时的学习路由，不参与本次敏感性测试。
-        (
-            pres_delta,
-            alpha_pres,
-            learned_alpha_pres,
-            pres_shared_delta,
-            pres_specific_delta
-        ) = self._route(
-            self.shared_expert,
-            self.pres_expert,
-            self.router_pres,
-            h_k,
-            route_mode="learned"
+        pres_delta, alpha_pres, pres_shared_delta, pres_specific_delta = self._route(
+            self.shared_expert, self.pres_expert, self.router_pres, h_k
         )
-
-        (
-            wind_delta,
-            alpha_wind,
-            learned_alpha_wind,
-            wind_shared_delta,
-            wind_specific_delta
-        ) = self._route(
-            self.shared_expert,
-            self.wind_expert,
-            self.router_wind,
-            h_k,
-            route_mode="learned"
+        wind_delta, alpha_wind, wind_shared_delta, wind_specific_delta = self._route(
+            self.shared_expert, self.wind_expert, self.router_wind, h_k
         )
 
         traj_mix = self.task_mix_traj(h_k)
         pres_mix = self.task_mix_pres(h_k)
         wind_mix = self.task_mix_wind(h_k)
 
-        traj_condition = (
-            base_condition
-            + self.residual_scale
-            * (traj_delta + traj_mix)
-        )
+        traj_condition = base_condition + self.residual_scale * (traj_delta + traj_mix)
+        pres_condition = base_condition + self.residual_scale * (pres_delta + pres_mix)
+        wind_condition = base_condition + self.residual_scale * (wind_delta + wind_mix)
 
-        pres_condition = (
-            base_condition
-            + self.residual_scale
-            * (pres_delta + pres_mix)
-        )
-
-        wind_condition = (
-            base_condition
-            + self.residual_scale
-            * (wind_delta + wind_mix)
-        )
-
-        (
-            traj_context,
-            traj_age,
-            traj_env
-        ) = self._split_condition(
-            traj_condition
-        )
-
-        (
-            pres_context,
-            pres_age,
-            pres_env
-        ) = self._split_condition(
-            pres_condition
-        )
-
-        (
-            wind_context,
-            wind_age,
-            wind_env
-        ) = self._split_condition(
-            wind_condition
-        )
+        traj_context, traj_age, traj_env = self._split_condition(traj_condition)
+        pres_context, pres_age, pres_env = self._split_condition(pres_condition)
+        wind_context, wind_age, wind_env = self._split_condition(wind_condition)
 
         outputs = {
-            "traj": (
-                traj_context,
-                traj_age,
-                traj_env
-            ),
-            "pres": (
-                pres_context,
-                pres_age,
-                pres_env
-            ),
-            "wind": (
-                wind_context,
-                wind_age,
-                wind_env
-            )
+            "traj": (traj_context, traj_age, traj_env),
+            "pres": (pres_context, pres_age, pres_env),
+            "wind": (wind_context, wind_age, wind_env),
         }
 
         if not return_info:
             return outputs
 
-        # 实际路由后的贡献，用于后续绘制曲线。
-        traj_shared_contribution = (
-            alpha_traj
-            * traj_shared_delta
-        )
-
-        traj_specific_contribution = (
-            (1.0 - alpha_traj)
-            * traj_specific_delta
-        )
-
         info = {
-            # 本次前向传播实际使用的轨迹路由权重。
             "alpha_traj": alpha_traj,
-
-            # 模型原本学习得到的轨迹路由权重。
-            "learned_alpha_traj": learned_alpha_traj,
-
             "alpha_pres": alpha_pres,
             "alpha_wind": alpha_wind,
-
-            "learned_alpha_pres": learned_alpha_pres,
-            "learned_alpha_wind": learned_alpha_wind,
-
             "shared_delta": shared_delta,
-
             "traj_shared_delta": traj_shared_delta,
             "traj_specific_delta": traj_specific_delta,
-
             "pres_shared_delta": pres_shared_delta,
             "pres_specific_delta": pres_specific_delta,
-
             "wind_shared_delta": wind_shared_delta,
             "wind_specific_delta": wind_specific_delta,
-
-            "traj_shared_contribution": (
-                traj_shared_contribution
-            ),
-
-            "traj_specific_contribution": (
-                traj_specific_contribution
-            ),
-
-            "route_mode": self.route_mode,
-            "time_embedding": time_emb
         }
-
         return outputs, info
+
+#########################  路由实验  #####################
+# class TaskAwareDynamicSharedSpecific(Module):
+#     VALID_ROUTE_MODES = {
+#         "learned",
+#         "equal",
+#         "shared_only",
+#         "specific_only",
+#     }
+
+#     def __init__(
+#         self,
+#         point_dim=4,
+#         context_dim=256,
+#         age_dim=4,
+#         env_dims=(32, 32, 16),
+#         hidden_dim=256,
+#         residual_scale=0.03,
+#         vector_router=True
+#     ):
+#         super().__init__()
+
+#         self.point_dim = point_dim
+#         self.context_dim = context_dim
+#         self.age_dim = age_dim
+#         self.env_dims = tuple(env_dims)
+#         self.env_total_dim = sum(self.env_dims)
+#         self.condition_dim = (
+#             context_dim
+#             + age_dim
+#             + self.env_total_dim
+#         )
+
+#         self.residual_scale = residual_scale
+#         self.vector_router = vector_router
+
+#         # 推理阶段路由敏感性分析。
+#         # learned模式与原训练、测试行为完全一致。
+#         self.route_mode = "learned"
+
+#         state_dim = 2 * point_dim
+#         time_dim = 3
+#         input_dim = (
+#             self.condition_dim
+#             + state_dim
+#             + time_dim
+#         )
+
+#         self.encoder = nn.Sequential(
+#             nn.Linear(input_dim, hidden_dim),
+#             nn.LayerNorm(hidden_dim),
+#             nn.SiLU(),
+#             nn.Linear(hidden_dim, hidden_dim),
+#             nn.LayerNorm(hidden_dim),
+#             nn.SiLU()
+#         )
+
+#         self.shared_expert = nn.Sequential(
+#             nn.Linear(hidden_dim, hidden_dim),
+#             nn.SiLU(),
+#             nn.Linear(hidden_dim, self.condition_dim),
+#             nn.Tanh()
+#         )
+
+#         self.traj_expert = nn.Sequential(
+#             nn.Linear(hidden_dim, hidden_dim),
+#             nn.SiLU(),
+#             nn.Linear(hidden_dim, self.condition_dim),
+#             nn.Tanh()
+#         )
+
+#         self.pres_expert = nn.Sequential(
+#             nn.Linear(hidden_dim, hidden_dim),
+#             nn.SiLU(),
+#             nn.Linear(hidden_dim, self.condition_dim),
+#             nn.Tanh()
+#         )
+
+#         self.wind_expert = nn.Sequential(
+#             nn.Linear(hidden_dim, hidden_dim),
+#             nn.SiLU(),
+#             nn.Linear(hidden_dim, self.condition_dim),
+#             nn.Tanh()
+#         )
+
+#         router_out_dim = (
+#             self.condition_dim
+#             if vector_router
+#             else 1
+#         )
+
+#         self.router_traj = nn.Sequential(
+#             nn.Linear(hidden_dim, hidden_dim),
+#             nn.SiLU(),
+#             nn.Linear(hidden_dim, router_out_dim),
+#             nn.Sigmoid()
+#         )
+
+#         self.router_pres = nn.Sequential(
+#             nn.Linear(hidden_dim, hidden_dim),
+#             nn.SiLU(),
+#             nn.Linear(hidden_dim, router_out_dim),
+#             nn.Sigmoid()
+#         )
+
+#         self.router_wind = nn.Sequential(
+#             nn.Linear(hidden_dim, hidden_dim),
+#             nn.SiLU(),
+#             nn.Linear(hidden_dim, router_out_dim),
+#             nn.Sigmoid()
+#         )
+
+#         self.task_mix_traj = nn.Sequential(
+#             nn.Linear(hidden_dim, hidden_dim),
+#             nn.SiLU(),
+#             nn.Linear(hidden_dim, self.condition_dim),
+#             nn.Tanh()
+#         )
+
+#         self.task_mix_pres = nn.Sequential(
+#             nn.Linear(hidden_dim, hidden_dim),
+#             nn.SiLU(),
+#             nn.Linear(hidden_dim, self.condition_dim),
+#             nn.Tanh()
+#         )
+
+#         self.task_mix_wind = nn.Sequential(
+#             nn.Linear(hidden_dim, hidden_dim),
+#             nn.SiLU(),
+#             nn.Linear(hidden_dim, self.condition_dim),
+#             nn.Tanh()
+#         )
+
+#         # 初始时保持为原始条件，降低新增模块对训练初期的扰动。
+#         nn.init.zeros_(self.shared_expert[-2].weight)
+#         nn.init.zeros_(self.shared_expert[-2].bias)
+
+#         nn.init.zeros_(self.traj_expert[-2].weight)
+#         nn.init.zeros_(self.traj_expert[-2].bias)
+
+#         nn.init.zeros_(self.pres_expert[-2].weight)
+#         nn.init.zeros_(self.pres_expert[-2].bias)
+
+#         nn.init.zeros_(self.wind_expert[-2].weight)
+#         nn.init.zeros_(self.wind_expert[-2].bias)
+
+#     def set_route_mode(self, route_mode):
+#         """
+#         设置推理阶段的轨迹路由模式。
+
+#         learned:
+#             使用模型学习得到的动态路由权重。
+
+#         equal:
+#             共享专家和轨迹特定专家各占0.5。
+
+#         shared_only:
+#             只使用共享专家。
+
+#         specific_only:
+#             只使用轨迹特定专家。
+#         """
+#         if route_mode not in self.VALID_ROUTE_MODES:
+#             raise ValueError(
+#                 f"Unsupported route mode: {route_mode}. "
+#                 f"Expected one of "
+#                 f"{sorted(self.VALID_ROUTE_MODES)}"
+#             )
+
+#         self.route_mode = route_mode
+
+#     def _pack_condition(
+#         self,
+#         context,
+#         encoded_age,
+#         encoded_env_data,
+#         x
+#     ):
+#         batch_size = x.size(0)
+
+#         context = context.view(batch_size, -1)
+#         encoded_age = encoded_age.view(
+#             batch_size,
+#             -1
+#         )
+
+#         env_traj = (
+#             encoded_env_data[0]
+#             .to(x.device)
+#             .view(batch_size, -1)
+#         )
+
+#         env_pres = (
+#             encoded_env_data[1]
+#             .to(x.device)
+#             .view(batch_size, -1)
+#         )
+
+#         env_wind = (
+#             encoded_env_data[2]
+#             .to(x.device)
+#             .view(batch_size, -1)
+#         )
+
+#         condition = torch.cat(
+#             [
+#                 context,
+#                 encoded_age,
+#                 env_traj,
+#                 env_pres,
+#                 env_wind
+#             ],
+#             dim=-1
+#         )
+
+#         return condition
+
+#     def _split_condition(self, condition):
+#         start = 0
+
+#         context = condition[
+#             :,
+#             start:start + self.context_dim
+#         ]
+#         start += self.context_dim
+
+#         encoded_age = condition[
+#             :,
+#             start:start + self.age_dim
+#         ]
+#         start += self.age_dim
+
+#         env_traj = condition[
+#             :,
+#             start:start + self.env_dims[0]
+#         ]
+#         start += self.env_dims[0]
+
+#         env_pres = condition[
+#             :,
+#             start:start + self.env_dims[1]
+#         ]
+#         start += self.env_dims[1]
+
+#         env_wind = condition[
+#             :,
+#             start:start + self.env_dims[2]
+#         ]
+
+#         return (
+#             context,
+#             encoded_age,
+#             [env_traj, env_pres, env_wind]
+#         )
+
+#     def _time_embedding(
+#         self,
+#         beta,
+#         batch_size
+#     ):
+#         beta = beta.view(
+#             batch_size,
+#             -1
+#         )[:, :1]
+
+#         time_emb = torch.cat(
+#             [
+#                 beta,
+#                 torch.sin(beta),
+#                 torch.cos(beta)
+#             ],
+#             dim=-1
+#         )
+
+#         return time_emb
+
+#     def _make_hidden(
+#         self,
+#         x,
+#         beta,
+#         context,
+#         encoded_age,
+#         encoded_env_data
+#     ):
+#         batch_size = x.size(0)
+
+#         base_condition = self._pack_condition(
+#             context,
+#             encoded_age,
+#             encoded_env_data,
+#             x
+#         )
+
+#         time_emb = self._time_embedding(
+#             beta,
+#             batch_size
+#         )
+
+#         # 当前带噪状态的统计描述。
+#         x_mean = x.mean(dim=1)
+#         x_std = x.std(
+#             dim=1,
+#             unbiased=False
+#         )
+
+#         h_input = torch.cat(
+#             [
+#                 base_condition,
+#                 x_mean,
+#                 x_std,
+#                 time_emb
+#             ],
+#             dim=-1
+#         )
+
+#         h_k = self.encoder(h_input)
+
+#         return (
+#             base_condition,
+#             h_k,
+#             time_emb
+#         )
+
+#     def _apply_route_mode(
+#         self,
+#         learned_alpha,
+#         route_mode
+#     ):
+#         """
+#         将学习得到的路由权重替换为指定的测试模式。
+#         """
+#         if route_mode == "learned":
+#             return learned_alpha
+
+#         if route_mode == "equal":
+#             return torch.full_like(
+#                 learned_alpha,
+#                 0.5
+#             )
+
+#         if route_mode == "shared_only":
+#             return torch.ones_like(
+#                 learned_alpha
+#             )
+
+#         if route_mode == "specific_only":
+#             return torch.zeros_like(
+#                 learned_alpha
+#             )
+
+#         raise ValueError(
+#             f"Unsupported route mode: {route_mode}"
+#         )
+
+#     def _route(
+#         self,
+#         expert_shared,
+#         expert_task,
+#         router_task,
+#         h_k,
+#         route_mode="learned"
+#     ):
+#         # 模型原本学习得到的路由权重。
+#         learned_alpha = router_task(h_k)
+
+#         # 根据测试模式得到实际使用的路由权重。
+#         alpha = self._apply_route_mode(
+#             learned_alpha,
+#             route_mode
+#         )
+
+#         shared_delta = expert_shared(h_k)
+#         task_delta = expert_task(h_k)
+
+#         routed_delta = (
+#             alpha * shared_delta
+#             + (1.0 - alpha) * task_delta
+#         )
+
+#         return (
+#             routed_delta,
+#             alpha,
+#             learned_alpha,
+#             shared_delta,
+#             task_delta
+#         )
+
+#     def forward(
+#         self,
+#         x,
+#         beta,
+#         context,
+#         encoded_age,
+#         encoded_env_data,
+#         return_info=False
+#     ):
+#         (
+#             base_condition,
+#             h_k,
+#             time_emb
+#         ) = self._make_hidden(
+#             x,
+#             beta,
+#             context,
+#             encoded_age,
+#             encoded_env_data
+#         )
+
+#         shared_delta = self.shared_expert(h_k)
+
+#         # 只有轨迹分支使用路由敏感性测试模式。
+#         (
+#             traj_delta,
+#             alpha_traj,
+#             learned_alpha_traj,
+#             traj_shared_delta,
+#             traj_specific_delta
+#         ) = self._route(
+#             self.shared_expert,
+#             self.traj_expert,
+#             self.router_traj,
+#             h_k,
+#             route_mode=self.route_mode
+#         )
+
+#         # 气压和风速保持训练时的学习路由，不参与本次敏感性测试。
+#         (
+#             pres_delta,
+#             alpha_pres,
+#             learned_alpha_pres,
+#             pres_shared_delta,
+#             pres_specific_delta
+#         ) = self._route(
+#             self.shared_expert,
+#             self.pres_expert,
+#             self.router_pres,
+#             h_k,
+#             route_mode="learned"
+#         )
+
+#         (
+#             wind_delta,
+#             alpha_wind,
+#             learned_alpha_wind,
+#             wind_shared_delta,
+#             wind_specific_delta
+#         ) = self._route(
+#             self.shared_expert,
+#             self.wind_expert,
+#             self.router_wind,
+#             h_k,
+#             route_mode="learned"
+#         )
+
+#         traj_mix = self.task_mix_traj(h_k)
+#         pres_mix = self.task_mix_pres(h_k)
+#         wind_mix = self.task_mix_wind(h_k)
+
+#         traj_condition = (
+#             base_condition
+#             + self.residual_scale
+#             * (traj_delta + traj_mix)
+#         )
+
+#         pres_condition = (
+#             base_condition
+#             + self.residual_scale
+#             * (pres_delta + pres_mix)
+#         )
+
+#         wind_condition = (
+#             base_condition
+#             + self.residual_scale
+#             * (wind_delta + wind_mix)
+#         )
+
+#         (
+#             traj_context,
+#             traj_age,
+#             traj_env
+#         ) = self._split_condition(
+#             traj_condition
+#         )
+
+#         (
+#             pres_context,
+#             pres_age,
+#             pres_env
+#         ) = self._split_condition(
+#             pres_condition
+#         )
+
+#         (
+#             wind_context,
+#             wind_age,
+#             wind_env
+#         ) = self._split_condition(
+#             wind_condition
+#         )
+
+#         outputs = {
+#             "traj": (
+#                 traj_context,
+#                 traj_age,
+#                 traj_env
+#             ),
+#             "pres": (
+#                 pres_context,
+#                 pres_age,
+#                 pres_env
+#             ),
+#             "wind": (
+#                 wind_context,
+#                 wind_age,
+#                 wind_env
+#             )
+#         }
+
+#         if not return_info:
+#             return outputs
+
+#         # 实际路由后的贡献，用于后续绘制曲线。
+#         traj_shared_contribution = (
+#             alpha_traj
+#             * traj_shared_delta
+#         )
+
+#         traj_specific_contribution = (
+#             (1.0 - alpha_traj)
+#             * traj_specific_delta
+#         )
+
+#         info = {
+#             # 本次前向传播实际使用的轨迹路由权重。
+#             "alpha_traj": alpha_traj,
+
+#             # 模型原本学习得到的轨迹路由权重。
+#             "learned_alpha_traj": learned_alpha_traj,
+
+#             "alpha_pres": alpha_pres,
+#             "alpha_wind": alpha_wind,
+
+#             "learned_alpha_pres": learned_alpha_pres,
+#             "learned_alpha_wind": learned_alpha_wind,
+
+#             "shared_delta": shared_delta,
+
+#             "traj_shared_delta": traj_shared_delta,
+#             "traj_specific_delta": traj_specific_delta,
+
+#             "pres_shared_delta": pres_shared_delta,
+#             "pres_specific_delta": pres_specific_delta,
+
+#             "wind_shared_delta": wind_shared_delta,
+#             "wind_specific_delta": wind_specific_delta,
+
+#             "traj_shared_contribution": (
+#                 traj_shared_contribution
+#             ),
+
+#             "traj_specific_contribution": (
+#                 traj_specific_contribution
+#             ),
+
+#             "route_mode": self.route_mode,
+#             "time_embedding": time_emb
+#         }
+
+#         return outputs, info
 ####################################################################################
 
-#有用代码
+
 class TransformerConcatLinear(Module):
     def __init__(self, point_dim, context_dim, tf_layer, residual):
         super().__init__()
@@ -1048,22 +1048,8 @@ class TransformerConcatLinear(Module):
         self.concat_env_age_x_wind = ConcatSquashLinear(1, 64, 20)
 
         self.concat1 = ConcatSquashLinear(point_dim, 2 * context_dim,
-                                          context_dim + 3)  # context_dim:384?  #ctx_emb:torch.Size([B, 1, 387]) x:torch.Size([B, 4, 4])
-        #_type1
-        # self.concat_env_age_x_traj_type1 = ConcatSquashLinear(2, 2, 32)
-        # self.concat_env_age_x_inten_type1 = ConcatSquashLinear(1, 1, 36)
-        # self.concat_env_age_x_wind_type1 = ConcatSquashLinear(1, 1, 20)  # x的输入维度,输出的维度，ctx的输入维度
-
-        # self.concat1_type2 = ConcatSquashLinear(point_dim, 2 * context_dim, 347)
-        # self.concat3_type2 = ConcatSquashLinear(2 * context_dim, context_dim, 347)
-        # self.concat4_type2 = ConcatSquashLinear(context_dim, context_dim // 2, 347)
-        # self.linear_type2 = ConcatSquashLinear(context_dim // 2, point_dim, 347)
-
-        #=======================================================
-        # Missing key(s) in state_dict: ,
-        #========================================================
-    # self.net(c0 * x_0 + c1 * e_rand, beta=beta, context=context,
-    #                            encoded_age = encoded_age)
+                                          context_dim + 3)  
+   
 
     def set_route_mode(self, route_mode):
         self.task_dynamic_router.set_route_mode(
@@ -1104,16 +1090,6 @@ class TransformerConcatLinear(Module):
     
         return trans
                         
-   ######### old code #############################
-    # def forward(self, x, beta, context
-    #             , encoded_age,encoded_env_data
-    #             ):
-    #     trans = self.ptask_then_pshare(x, beta, context
-    #             , encoded_age,encoded_env_data)
-    #     return trans
-################################################################
-
-
 ################  new code #####################################
     def forward(self, x, beta, context, encoded_age, encoded_env_data):
         conds, route_info = self.task_dynamic_router(
@@ -1140,5 +1116,4 @@ class TransformerConcatLinear(Module):
             encoded_env_data=encoded_env_data
         )
         return trans
-                #1
-            # return self.linear_true(trans)
+
